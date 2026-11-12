@@ -555,6 +555,10 @@ private:
   OnSetParametersCallbackHandle::SharedPtr mParamChangeCallbackHandle;
 
   double mVdPubRate = 15.0;
+  bool mNativeLeftEnabled = false;
+  bool mNativeLeftRetrieved = false;
+  std::string mNativeLeftTopic = "left_native/image_rect_color";
+  sl::Resolution mNativeLeftResol;
   int mCamBrightness = 4;
   int mCamContrast = 4;
   int mCamHue = 0;
@@ -681,6 +685,7 @@ private:
   // Camera infos
   camInfoMsgPtr mRgbCamInfoMsg;
   camInfoMsgPtr mLeftCamInfoMsg;
+  camInfoMsgPtr mNativeLeftCamInfoMsg;
   camInfoMsgPtr mRightCamInfoMsg;
   camInfoMsgPtr mRgbCamInfoRawMsg;
   camInfoMsgPtr mLeftCamInfoRawMsg;
@@ -694,6 +699,7 @@ private:
   image_transport::CameraPublisher mPubRgb;
   image_transport::CameraPublisher mPubRawRgb;
   image_transport::CameraPublisher mPubLeft;
+  image_transport::CameraPublisher mPubNativeLeft;
   image_transport::CameraPublisher mPubRawLeft;
   image_transport::CameraPublisher mPubRight;
   image_transport::CameraPublisher mPubRawRight;
@@ -758,6 +764,7 @@ private:
   size_t mRgbGraySubCount = 0;
   size_t mRgbGrayRawSubCount = 0;
   size_t mLeftSubCount = 0;
+  size_t mNativeLeftSubCount = 0;
   size_t mLeftRawSubCount = 0;
   size_t mLeftGraySubCount = 0;
   size_t mLeftGrayRawSubCount = 0;
@@ -773,6 +780,7 @@ private:
   size_t mDepthInfoSubCount = 0;
 
   sl::Mat mMatLeft, mMatLeftRaw;
+  sl::Mat mMatNativeLeft;
   sl::Mat mMatRight, mMatRightRaw;
   sl::Mat mMatLeftGray, mMatLeftRawGray;
   sl::Mat mMatRightGray, mMatRightRawGray;

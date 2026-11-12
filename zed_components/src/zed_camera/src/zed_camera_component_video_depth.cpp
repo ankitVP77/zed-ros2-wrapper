@@ -426,6 +426,7 @@ bool ZedCamera::areVideoDepthSubscribed()
   mRgbGraySubCount = 0;
   mRgbGrayRawSubCount = 0;
   mLeftSubCount = 0;
+  mNativeLeftSubCount = 0;
   mLeftRawSubCount = 0;
   mLeftGraySubCount = 0;
   mLeftGrayRawSubCount = 0;
@@ -446,6 +447,9 @@ bool ZedCamera::areVideoDepthSubscribed()
     mRgbGraySubCount = mPubRgbGray.getNumSubscribers();
     mRgbGrayRawSubCount = mPubRawRgbGray.getNumSubscribers();
     mLeftSubCount = mPubLeft.getNumSubscribers();
+    if (mNativeLeftEnabled) {
+      mNativeLeftSubCount = mPubNativeLeft.getNumSubscribers();
+    }
     mLeftRawSubCount = mPubRawLeft.getNumSubscribers();
     mLeftGraySubCount = mPubLeftGray.getNumSubscribers();
     mLeftGrayRawSubCount = mPubRawLeftGray.getNumSubscribers();
@@ -469,7 +473,7 @@ bool ZedCamera::areVideoDepthSubscribed()
   }
 
   return (mRgbSubCount + mRgbRawSubCount + mRgbGraySubCount +
-         mRgbGrayRawSubCount + mLeftSubCount + mLeftRawSubCount +
+         mRgbGrayRawSubCount + mLeftSubCount + mNativeLeftSubCount + mLeftRawSubCount +
          mLeftGraySubCount + mLeftGrayRawSubCount + mRightSubCount +
          mRightRawSubCount + mRightGraySubCount + mRightGrayRawSubCount +
          mStereoSubCount + mStereoRawSubCount + mDepthSubCount +
@@ -970,22 +974,18 @@ void ZedCamera::processVideoDepth()
 {
   DEBUG_VD("=== Process Video/Depth ===");
 
-  // If no subscribers, do not retrieve data
+  // Subscriber counts belong to the same snapshot as the retrieved matrices.
+  // Updating them outside this lock races the publishing thread: a larger native
+  // publish can overlap the next grab's count reset and suppress the normal image.
+  std::unique_lock<std::mutex> vd_lock(mVdMutex, std::try_to_lock);
+  if (!vd_lock.owns_lock()) {
+    return;
+  }
   if (areVideoDepthSubscribed()) {
-    DEBUG_VD(" * [processVideoDepth] vd_lock -> defer");
-    std::unique_lock<std::mutex> vd_lock(mVdMutex, std::defer_lock);
-
-    DEBUG_VD(" * [processVideoDepth] vd_lock -> try_lock");
-    if (vd_lock.try_lock()) {
-      retrieveVideoDepth();
-
-      // Signal Video/Depth thread that a new pointcloud is ready
-      mVdDataReadyCondVar.notify_one();
-      mVdDataReady = true;
-      mVdPublishing = true;
-    } else {
-      DEBUG_VD(" * [processVideoDepth] vd_lock not locked");
-    }
+    retrieveVideoDepth();
+    mVdDataReady = true;
+    mVdPublishing = true;
+    mVdDataReadyCondVar.notify_one();
   } else {
     mVdPublishing = false;
     DEBUG_VD(" * [processVideoDepth] No video/depth subscribers");
@@ -997,10 +997,25 @@ void ZedCamera::retrieveVideoDepth()
 {
   DEBUG_VD(" *** Retrieving Video/Depth Data ***");
   mRgbSubscribed = false;
+  mNativeLeftRetrieved = false;
   bool retrieved = false;
 
   DEBUG_STREAM_VD(" *** Retrieving Video Data ***");
   retrieved |= retrieveLeftImage();
+  if (mNativeLeftSubCount > 0) {
+    mNativeLeftRetrieved = sl::ERROR_CODE::SUCCESS == mZed->retrieveImage(
+      mMatNativeLeft, sl::VIEW::LEFT, sl::MEM::CPU, mNativeLeftResol);
+    if (mNativeLeftRetrieved) {
+      // Both sizes are retrieved under the existing grab/video lock from one exposure.
+      // Do not publish a native frame if the regular left image belongs to another grab.
+      if (mRgbSubscribed && mMatNativeLeft.timestamp != mMatLeft.timestamp) {
+        mNativeLeftRetrieved = false;
+      } else {
+        mSdkGrabTS = mMatNativeLeft.timestamp;
+        retrieved = true;
+      }
+    }
+  }
   retrieved |= retrieveLeftRawImage();
   retrieved |= retrieveRightImage();
   retrieved |= retrieveRightRawImage();
@@ -1242,6 +1257,10 @@ void ZedCamera::publishVideoDepth(rclcpp::Time & out_pub_ts)
 
   rclcpp::Time timeStamp = out_pub_ts;
 
+  if (mNativeLeftRetrieved && mNativeLeftSubCount > 0) {
+    publishImageWithInfo(mMatNativeLeft, mPubNativeLeft, mNativeLeftCamInfoMsg,
+      mLeftCamOptFrameId, timeStamp);
+  }
   publishLeftAndRgbImages(timeStamp);
   publishLeftRawAndRgbRawImages(timeStamp);
   publishLeftGrayAndRgbGrayImages(timeStamp);

@@ -1014,6 +1014,12 @@ void ZedCamera::getGeneralParams()
     mVdPubRate = 60;
   }
 
+  // Optional subscriber-driven plate stream. Never changes the camera grab mode.
+  sl_tools::getParam(shared_from_this(), "general.native_left_enabled",
+    mNativeLeftEnabled, mNativeLeftEnabled, " * Native left stream: ", false);
+  sl_tools::getParam(shared_from_this(), "general.native_left_topic",
+    mNativeLeftTopic, mNativeLeftTopic, " * Native left topic: ", false);
+
   if (mSvoMode && !mSvoRealtime) {
     RCLCPP_INFO(
       get_logger(),
@@ -1974,6 +1980,11 @@ void ZedCamera::initPublishers()
   RCLCPP_INFO_STREAM(
     get_logger(),
     "Advertised on topic: " << mPubRawRgbGray.getInfoTopic());
+  if (mNativeLeftEnabled) {
+    mPubNativeLeft = image_transport::create_camera_publisher(
+      this, mTopicRoot + mNativeLeftTopic, mQos.get_rmw_qos_profile());
+    RCLCPP_INFO_STREAM(get_logger(), "Native left (subscriber-driven): " << mPubNativeLeft.getTopic());
+  }
   mPubLeft = image_transport::create_camera_publisher(
     this, left_topic, mQos.get_rmw_qos_profile());
   RCLCPP_INFO_STREAM(
@@ -3104,6 +3115,19 @@ bool ZedCamera::startCamera()
   fillCamInfo(
     mZed, mLeftCamInfoRawMsg, mRightCamInfoRawMsg, mLeftCamOptFrameId,
     mRightCamOptFrameId, true);
+  if (mNativeLeftEnabled) {
+    const auto native = mZed->getCameraInformation();
+    mNativeLeftResol = native.camera_configuration.resolution;
+    const auto & intrinsics = native.camera_configuration.calibration_parameters.left_cam;
+    mNativeLeftCamInfoMsg = std::make_shared<sensor_msgs::msg::CameraInfo>(*mLeftCamInfoMsg);
+    auto & info = *mNativeLeftCamInfoMsg;
+    info.width = mNativeLeftResol.width;
+    info.height = mNativeLeftResol.height;
+    info.k[0] = info.p[0] = intrinsics.fx;
+    info.k[2] = info.p[2] = intrinsics.cx;
+    info.k[4] = info.p[5] = intrinsics.fy;
+    info.k[5] = info.p[6] = intrinsics.cy;
+  }
   mRgbCamInfoMsg = mLeftCamInfoMsg;
   mRgbCamInfoRawMsg = mLeftCamInfoRawMsg;
   mDepthCamInfoMsg = mLeftCamInfoMsg;
